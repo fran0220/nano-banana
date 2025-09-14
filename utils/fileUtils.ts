@@ -141,3 +141,145 @@ export const downloadImage = (url: string, filename: string) => {
   link.click();
   document.body.removeChild(link);
 };
+
+/**
+ * Adds a hand-written style annotation overlay to a moodboard image.
+ * Draws playful markers, arrows and small notes in English.
+ */
+export const addAnnotationOverlay = async (imageUrl: string): Promise<string> => {
+  const base = await loadImage(imageUrl);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return imageUrl;
+
+  canvas.width = base.naturalWidth;
+  canvas.height = base.naturalHeight;
+  ctx.drawImage(base, 0, 0);
+
+  // Common styles
+  const notes = [
+    'brand: ____',
+    'source: ____',
+    'fit ✓',
+    'color palette',
+  ];
+  const colors = ['#EF476F', '#FFD166', '#06D6A0', '#118AB2'];
+  const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
+
+  // Handwritten-like text
+  ctx.textBaseline = 'top';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  const drawNote = (text: string, x: number, y: number, color: string) => {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.9;
+    ctx.font = `${Math.max(16, Math.floor(canvas.width * 0.012))}px "Comic Sans MS", "Marker Felt", cursive`;
+    ctx.fillText(text, x, y);
+    // underline squiggle
+    const w = ctx.measureText(text).width;
+    ctx.beginPath();
+    const baseY = y + Math.max(16, Math.floor(canvas.width * 0.012)) + 3;
+    for (let i = 0; i < w; i += 6) {
+      ctx.lineTo(x + i, baseY + (i % 12 < 6 ? 1 : -1));
+    }
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawArrow = (x1: number, y1: number, x2: number, y2: number, color: string) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2, Math.floor(canvas.width * 0.002));
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    // arrow head
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const len = Math.max(10, Math.floor(canvas.width * 0.01));
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - len * Math.cos(angle - Math.PI / 6), y2 - len * Math.sin(angle - Math.PI / 6));
+    ctx.lineTo(x2 - len * Math.cos(angle + Math.PI / 6), y2 - len * Math.sin(angle + Math.PI / 6));
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Place several notes and arrows in corners/random spots
+  const placements = [
+    [Math.floor(W * 0.04), Math.floor(H * 0.05)],
+    [Math.floor(W * 0.7), Math.floor(H * 0.08)],
+    [Math.floor(W * 0.08), Math.floor(H * 0.7)],
+    [Math.floor(W * 0.65), Math.floor(H * 0.72)],
+  ];
+  placements.forEach(([x, y]) => {
+    const c = pick(colors);
+    drawNote(pick(notes), x, y, c);
+    drawArrow(x + 10, y + 30, x + 80, y + 80, c);
+  });
+
+  // Tape corners effect (simple rectangles)
+  const tape = (x: number, y: number, rotate: number) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotate);
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#F5E6A7';
+    ctx.fillRect(-W * 0.02, -H * 0.005, W * 0.08, H * 0.015);
+    ctx.restore();
+  };
+  tape(W * 0.15, H * 0.12, -0.15);
+  tape(W * 0.85, H * 0.18, 0.1);
+
+  return canvas.toDataURL('image/png');
+};
+
+/**
+ * Build a simple side-by-side comparison (reference vs result) with labels.
+ */
+export const buildTwoPanelComparison = async (
+  leftUrl: string,
+  leftLabel: string,
+  rightUrl: string,
+  rightLabel: string,
+): Promise<string> => {
+  const left = await loadImage(leftUrl);
+  const right = await loadImage(rightUrl);
+  const h = Math.max(left.naturalHeight, right.naturalHeight);
+  const scaleLeft = h / left.naturalHeight;
+  const scaleRight = h / right.naturalHeight;
+  const wLeft = Math.round(left.naturalWidth * scaleLeft);
+  const wRight = Math.round(right.naturalWidth * scaleRight);
+  const padding = 24;
+  const labelH = 36;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rightUrl;
+  canvas.width = wLeft + wRight + padding * 3;
+  canvas.height = h + labelH + padding * 3;
+  // bg
+  ctx.fillStyle = '#0b0b0b';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // draw images
+  const xLeft = padding;
+  const xRight = padding * 2 + wLeft;
+  const yImg = padding;
+  ctx.drawImage(left, xLeft, yImg, wLeft, h);
+  ctx.drawImage(right, xRight, yImg, wRight, h);
+  // labels
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 16px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.globalAlpha = 0.9;
+  ctx.fillText(leftLabel, xLeft, yImg + h + padding);
+  ctx.fillText(rightLabel, xRight, yImg + h + padding);
+  return canvas.toDataURL('image/png');
+};

@@ -11,10 +11,15 @@ export interface Transformation {
   secondaryUploaderTitle?: string;
   primaryUploaderDescription?: string;
   secondaryUploaderDescription?: string;
+  categories?: string[];
+  secondaryResultLabelKey?: string;
+  finalResultLabelKey?: string;
 }
 
 export interface GeneratedContent {
   imageUrl: string | null;
   text: string | null;
   secondaryImageUrl?: string | null;
+  secondaryLabel?: string | null;
+  finalLabel?: string | null;
 }

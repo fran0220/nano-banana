@@ -10,14 +10,19 @@ import LoadingSpinner from './components/LoadingSpinner';
 import ErrorMessage from './components/ErrorMessage';
 import ImageEditorCanvas from './components/ImageEditorCanvas';
 // Fix: Removed unused and non-existent 'fileToDataUrl' import.
-import { dataUrlToFile, embedWatermark, loadImage, resizeImageToMatch, downloadImage } from './utils/fileUtils';
+import { dataUrlToFile, embedWatermark, loadImage, resizeImageToMatch, downloadImage, addAnnotationOverlay } from './utils/fileUtils';
 import ImagePreviewModal from './components/ImagePreviewModal';
 import MultiImageUploader from './components/MultiImageUploader';
 import HistoryPanel from './components/HistoryPanel';
+import { useI18n } from './i18n';
+import StyleSelector from './components/StyleSelector';
+import MakeupOptions from './components/MakeupOptions';
+import IDPhotoOptions from './components/IDPhotoOptions';
 
 type ActiveTool = 'mask' | 'none';
 
 const App: React.FC = () => {
+  const { t, locale, setLocale, tTransDesc, tTransTitle, tTransPrimaryTitle, tTransPrimaryDesc, tTransSecondaryTitle, tTransSecondaryDesc } = useI18n();
   const [transformations, setTransformations] = useState<Transformation[]>(() => {
     try {
       const savedOrder = localStorage.getItem('transformationOrder');
@@ -55,6 +60,14 @@ const App: React.FC = () => {
   const [activeTool, setActiveTool] = useState<ActiveTool>('none');
   const [history, setHistory] = useState<GeneratedContent[]>([]);
   const [isHistoryPanelOpen, setIsHistoryPanelOpen] = useState<boolean>(false);
+  const [interiorStyle, setInteriorStyle] = useState<string>('none');
+  const [makeupTone, setMakeupTone] = useState<string>('neutral');
+  const [makeupFinish, setMakeupFinish] = useState<string>('natural');
+  const [eyeIntensity, setEyeIntensity] = useState<number>(50);
+  const [idBg, setIdBg] = useState<string>('blue');
+  const [idAttire, setIdAttire] = useState<string>('formal');
+  const [idSize, setIdSize] = useState<string>('2inch');
+  const [idRes, setIdRes] = useState<string>('std');
   
   useEffect(() => {
     try {
@@ -107,17 +120,68 @@ const App: React.FC = () => {
 
   const handleGenerate = useCallback(async () => {
     if (!primaryImageUrl || !selectedTransformation) {
-        setError("Please upload an image and select an effect.");
+        setError(t('error.needImageAndEffect'));
         return;
     }
     if (selectedTransformation.isMultiImage && !secondaryImageUrl) {
-        setError("Please upload both required images.");
+        setError(t('error.needBothImages'));
         return;
     }
     
-    const promptToUse = selectedTransformation.prompt === 'CUSTOM' ? customPrompt : selectedTransformation.prompt;
+    let promptToUse = selectedTransformation.prompt === 'CUSTOM' ? customPrompt : selectedTransformation.prompt;
+    if (selectedTransformation.title === 'Interior Staging' && interiorStyle !== 'none') {
+        const styleMap: Record<string, string> = {
+          minimalist: 'Apply a minimalist interior styling theme with clean lines, muted palette, negative space and subtle textures.',
+          scandinavian: 'Apply a Scandinavian interior styling theme with light woods, soft textiles and neutral tones.',
+          industrial: 'Apply an industrial interior styling theme with exposed materials, metal accents and moody palette.',
+          bohemian: 'Apply a bohemian interior styling theme with layered textiles, mixed patterns, plants and rattan accents.',
+          midcentury: 'Apply a mid-century modern interior styling theme with walnut woods, tapered legs, geometric accents and warm tones.',
+          japandi: 'Apply a Japandi interior styling theme with natural materials, low-profile furniture and warm neutrals.',
+          coastal: 'Apply a coastal interior styling theme with airy whites, blues and natural fibers.',
+          luxury: 'Apply a modern luxury interior styling theme with marble, brass accents and rich textures.',
+        };
+        const styleHint = styleMap[interiorStyle];
+        if (styleHint) promptToUse = `${promptToUse}\n${styleHint}`;
+    }
+    if (selectedTransformation.title === 'Virtual Makeup') {
+        const toneMap: Record<string, string> = {
+          neutral: 'Keep undertone neutral.',
+          warm: 'Favor warm undertones (golden/peach).',
+          cool: 'Favor cool undertones (pink/rosy).',
+        };
+        const finishMap: Record<string, string> = {
+          natural: 'Use a natural skin finish.',
+          matte: 'Use a matte, shine-free skin finish.',
+          dewy: 'Use a dewy, luminous skin finish.',
+        };
+        const eyeHint = `Eye makeup intensity: ${eyeIntensity}/100.`;
+        promptToUse = `${promptToUse}\n${toneMap[makeupTone]} ${finishMap[makeupFinish]} ${eyeHint}`;
+    }
+    if (selectedTransformation.title === 'ID Photo 2-Inch') {
+        const bgMap: Record<string, string> = {
+          blue: 'Use a solid blue background.',
+          white: 'Use a solid white background.',
+          red: 'Use a solid red background.',
+        };
+        const attireMap: Record<string, string> = {
+          formal: 'Wear formal business attire (suit).',
+          smart: 'Wear smart casual attire.',
+          casual: 'Wear a neat casual top.',
+        };
+        const sizeMap: Record<string, string> = {
+          '2inch': 'Compose as a 2-inch ID photo.',
+          '1inch': 'Compose as a 1-inch ID photo.',
+          '35x45': 'Compose as a 35×45 mm ID photo.',
+        };
+        const resMap: Record<string, string> = {
+          std: 'Output suitable for print at standard DPI.',
+          high: 'Output in high resolution for retouch flexibility.',
+          web: 'Output optimized for web/online ID submission.',
+        };
+        promptToUse = `${promptToUse}\n${bgMap[idBg]} ${attireMap[idAttire]} ${sizeMap[idSize]} ${resMap[idRes]}`;
+    }
     if (!promptToUse.trim()) {
-        setError("Please enter a prompt describing the change you want to see.");
+        setError(t('error.needPrompt'));
         return;
     }
 
@@ -132,54 +196,88 @@ const App: React.FC = () => {
         const maskBase64 = maskDataUrl ? maskDataUrl.split(',')[1] : null;
 
         if (selectedTransformation.isTwoStep) {
-            // Step 1: Generate line art (using only the primary image)
-            setLoadingMessage('Step 1: Creating line art...');
-            const stepOneResult = await editImage(
+            // Step 1
+            setLoadingMessage(t('loading.step1'));
+            let stepOneResult;
+            if (selectedTransformation.title === 'Virtual Makeup') {
+              // For Virtual Makeup, step 1 applies makeup using secondary image as reference
+              let secondaryPayloadVM = null as any;
+              if (secondaryImageUrl) {
+                const secondaryMimeType = secondaryImageUrl.split(';')[0].split(':')[1] ?? 'image/png';
+                const secondaryBase64 = secondaryImageUrl.split(',')[1];
+                secondaryPayloadVM = { base64: secondaryBase64, mimeType: secondaryMimeType };
+              }
+              stepOneResult = await editImage(
                 primaryBase64,
                 primaryMimeType,
-                promptToUse, // First prompt
-                null, // No mask for step 1
-                null  // No secondary image for step 1
-            );
+                promptToUse,
+                maskBase64,
+                secondaryPayloadVM
+              );
+            } else {
+              // Default: using only primary image
+              stepOneResult = await editImage(
+                primaryBase64,
+                primaryMimeType,
+                promptToUse,
+                null,
+                null
+              );
+            }
 
             if (!stepOneResult.imageUrl) {
                 throw new Error("Step 1 (line art) failed to generate an image.");
             }
 
-            // Step 2: Color the line art using the palette
-            setLoadingMessage('Step 2: Applying color palette...');
-            const stepOneImageBase64 = stepOneResult.imageUrl.split(',')[1];
-            const stepOneImageMimeType = stepOneResult.imageUrl.split(';')[0].split(':')[1] ?? 'image/png';
-
-            let secondaryImagePayload = null;
-            if (selectedTransformation.isMultiImage && secondaryImageUrl && primaryImageUrl) {
-                // Load primary image to get its dimensions
+            // Step 2
+            setLoadingMessage(t('loading.step2'));
+            let stepTwoResult: GeneratedContent;
+            if (selectedTransformation.title === 'Virtual Makeup' && secondaryImageUrl && stepOneResult.imageUrl) {
+              // Build a reference vs result comparison client-side
+              const comparison = await buildTwoPanelComparison(
+                secondaryImageUrl,
+                t('result.image.reference'),
+                stepOneResult.imageUrl,
+                t('result.image.makeupResult')
+              );
+              stepTwoResult = { imageUrl: comparison, text: stepOneResult.text };
+            } else {
+              const stepOneImageBase64 = stepOneResult.imageUrl.split(',')[1];
+              const stepOneImageMimeType = stepOneResult.imageUrl.split(';')[0].split(':')[1] ?? 'image/png';
+              let secondaryImagePayload = null as any;
+              if (selectedTransformation.isMultiImage && secondaryImageUrl && primaryImageUrl) {
                 const primaryImage = await loadImage(primaryImageUrl);
-                // Resize color palette to match primary image's aspect ratio
                 const resizedSecondaryImageUrl = await resizeImageToMatch(secondaryImageUrl, primaryImage);
-
                 const secondaryMimeType = resizedSecondaryImageUrl.split(';')[0].split(':')[1] ?? 'image/png';
                 const secondaryBase64 = resizedSecondaryImageUrl.split(',')[1];
                 secondaryImagePayload = { base64: secondaryBase64, mimeType: secondaryMimeType };
-            }
-
-            const stepTwoResult = await editImage(
+              }
+              stepTwoResult = await editImage(
                 stepOneImageBase64,
                 stepOneImageMimeType,
-                selectedTransformation.stepTwoPrompt!, // Second prompt
-                null, // No mask for step 2
-                secondaryImagePayload // Use the RESIZED color palette here
-            );
+                selectedTransformation.stepTwoPrompt!,
+                null,
+                secondaryImagePayload
+              );
+            }
             
             if (stepTwoResult.imageUrl) {
-                stepTwoResult.imageUrl = await embedWatermark(stepTwoResult.imageUrl, "Nano Bananary｜ZHO");
+                // If this is a moodboard-style final, add overlay annotations first, then watermark
+                if (selectedTransformation.finalResultLabelKey === 'result.image.moodboard') {
+                  try { stepTwoResult.imageUrl = await addAnnotationOverlay(stepTwoResult.imageUrl); } catch {}
+                }
+                stepTwoResult.imageUrl = await embedWatermark(stepTwoResult.imageUrl, "creator");
             }
 
+            const secondaryLabelKey = selectedTransformation.secondaryResultLabelKey || 'result.image.lineArt';
+            const finalLabelKey = selectedTransformation.finalResultLabelKey || 'result.image.final';
             const finalResult = {
                 imageUrl: stepTwoResult.imageUrl,
                 text: stepTwoResult.text,
                 secondaryImageUrl: stepOneResult.imageUrl, // Store intermediate result
-            };
+                secondaryLabel: t(secondaryLabelKey),
+                finalLabel: t(finalLabelKey),
+            } as GeneratedContent;
             setGeneratedContent(finalResult);
             setHistory(prev => [finalResult, ...prev]);
 
@@ -190,7 +288,7 @@ const App: React.FC = () => {
                 const secondaryBase64 = secondaryImageUrl.split(',')[1];
                 secondaryImagePayload = { base64: secondaryBase64, mimeType: secondaryMimeType };
             }
-            setLoadingMessage('Generating your masterpiece...');
+            setLoadingMessage(t('loading.generating'));
             const result = await editImage(
                 primaryBase64, 
                 primaryMimeType, 
@@ -200,7 +298,7 @@ const App: React.FC = () => {
             );
 
             if (result.imageUrl) {
-                result.imageUrl = await embedWatermark(result.imageUrl, "Nano Bananary｜ZHO");
+                result.imageUrl = await embedWatermark(result.imageUrl, "creator");
             }
 
             setGeneratedContent(result);
@@ -286,18 +384,27 @@ const App: React.FC = () => {
       <header className="bg-black/60 backdrop-blur-lg sticky top-0 z-20 p-4 border-b border-white/10">
         <div className="container mx-auto flex justify-between items-center">
           <h1 className="text-2xl font-bold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-orange-500 to-yellow-400 cursor-pointer" onClick={handleResetApp}>
-            🍌 Nano Bananary｜ZHO
+            🍌 creator
           </h1>
-          <button
-            onClick={toggleHistoryPanel}
-            className="flex items-center gap-2 py-2 px-3 text-sm font-semibold text-gray-200 bg-gray-800/50 rounded-md hover:bg-gray-700/50 transition-colors duration-200"
-            aria-label="Toggle generation history"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
-            </svg>
-            <span>History</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}
+              className="py-2 px-3 text-sm font-semibold text-gray-200 bg-gray-800/50 rounded-md hover:bg-gray-700/50 transition-colors duration-200"
+              aria-label={t('aria.toggleLanguage')}
+            >
+              {t('header.language')}
+            </button>
+            <button
+              onClick={toggleHistoryPanel}
+              className="flex items-center gap-2 py-2 px-3 text-sm font-semibold text-gray-200 bg-gray-800/50 rounded-md hover:bg-gray-700/50 transition-colors duration-200"
+              aria-label={t('aria.toggleHistory')}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
+              </svg>
+              <span>{t('header.history')}</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -319,7 +426,7 @@ const App: React.FC = () => {
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clipRule="evenodd" />
                 </svg>
-                Choose Another Effect
+                {t('button.chooseAnother')}
               </button>
             </div>
 
@@ -330,18 +437,18 @@ const App: React.FC = () => {
                   <div className="mb-4">
                     <h2 className="text-xl font-semibold mb-1 text-orange-500 flex items-center gap-3">
                       <span className="text-3xl">{selectedTransformation.emoji}</span>
-                      {selectedTransformation.title}
+                      {tTransTitle(selectedTransformation.title)}
                     </h2>
                     {selectedTransformation.prompt === 'CUSTOM' ? (
                         <textarea
                             value={customPrompt}
                             onChange={(e) => setCustomPrompt(e.target.value)}
-                            placeholder="e.g., 'make the sky a vibrant sunset' or 'add a small red boat on the water'"
+                            placeholder={t('placeholder.customPrompt')}
                             rows={3}
                             className="w-full mt-2 p-3 bg-gray-900 border border-white/20 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 transition-colors placeholder-gray-500"
                         />
                     ) : (
-                       <p className="text-gray-400">{selectedTransformation.description}</p>
+                       <p className="text-gray-400">{tTransDesc(selectedTransformation.title, selectedTransformation.description)}</p>
                     )}
                   </div>
                   
@@ -353,10 +460,10 @@ const App: React.FC = () => {
                       secondaryImageUrl={secondaryImageUrl}
                       onClearPrimary={handleClearPrimaryImage}
                       onClearSecondary={handleClearSecondaryImage}
-                      primaryTitle={selectedTransformation.primaryUploaderTitle}
-                      primaryDescription={selectedTransformation.primaryUploaderDescription}
-                      secondaryTitle={selectedTransformation.secondaryUploaderTitle}
-                      secondaryDescription={selectedTransformation.secondaryUploaderDescription}
+                      primaryTitle={tTransPrimaryTitle(selectedTransformation.title, selectedTransformation.primaryUploaderTitle)}
+                      primaryDescription={tTransPrimaryDesc(selectedTransformation.title, selectedTransformation.primaryUploaderDescription)}
+                      secondaryTitle={tTransSecondaryTitle(selectedTransformation.title, selectedTransformation.secondaryUploaderTitle)}
+                      secondaryDescription={tTransSecondaryDesc(selectedTransformation.title, selectedTransformation.secondaryUploaderDescription)}
                     />
                   ) : (
                     <ImageEditorCanvas
@@ -365,6 +472,32 @@ const App: React.FC = () => {
                       onMaskChange={setMaskDataUrl}
                       onClearImage={handleClearPrimaryImage}
                       isMaskToolActive={activeTool === 'mask'}
+                    />
+                  )}
+
+                  {selectedTransformation.title === 'Interior Staging' && (
+                    <StyleSelector value={interiorStyle} onChange={setInteriorStyle} />
+                  )}
+                  {selectedTransformation.title === 'Virtual Makeup' && (
+                    <MakeupOptions
+                      tone={makeupTone}
+                      setTone={setMakeupTone}
+                      finish={makeupFinish}
+                      setFinish={setMakeupFinish}
+                      eyeIntensity={eyeIntensity}
+                      setEyeIntensity={setEyeIntensity}
+                    />
+                  )}
+                  {selectedTransformation.title === 'ID Photo 2-Inch' && (
+                    <IDPhotoOptions
+                      bg={idBg}
+                      setBg={setIdBg}
+                      attire={idAttire}
+                      setAttire={setIdAttire}
+                      size={idSize}
+                      setSize={setIdSize}
+                      resolution={idRes}
+                      setResolution={setIdRes}
                     />
                   )}
 
@@ -377,7 +510,7 @@ const App: React.FC = () => {
                             }`}
                         >
                             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.5L15.232 5.232z" /></svg>
-                            <span>Draw Mask</span>
+                            <span>{t('button.drawMask')}</span>
                         </button>
                     </div>
                   )}
@@ -393,14 +526,14 @@ const App: React.FC = () => {
                           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                         </svg>
-                        <span>Generating...</span>
+                        <span>{t('button.generating')}</span>
                       </>
                     ) : (
                       <>
                         <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                           <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
                         </svg>
-                        <span>Generate Image</span>
+                        <span>{t('button.generate')}</span>
                       </>
                     )}
                   </button>
@@ -409,7 +542,7 @@ const App: React.FC = () => {
 
               {/* Output Column */}
               <div className="flex flex-col p-6 bg-gray-950/60 backdrop-blur-lg rounded-xl border border-white/10 shadow-2xl shadow-black/20">
-                <h2 className="text-xl font-semibold mb-4 text-orange-500 self-start">Result</h2>
+                <h2 className="text-xl font-semibold mb-4 text-orange-500 self-start">{t('label.result')}</h2>
                 {isLoading && <div className="flex-grow flex items-center justify-center"><LoadingSpinner message={loadingMessage} /></div>}
                 {error && <div className="flex-grow flex items-center justify-center w-full"><ErrorMessage message={error} /></div>}
                 {!isLoading && !error && generatedContent && (
@@ -425,7 +558,7 @@ const App: React.FC = () => {
                     <svg xmlns="http://www.w3.org/2000/svg" className="mx-auto h-12 w-12" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                     </svg>
-                    <p className="mt-2">Your generated image will appear here.</p>
+                    <p className="mt-2">{t('empty.result')}</p>
                   </div>
                 )}
               </div>
